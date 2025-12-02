@@ -1,0 +1,1 @@
+// This file is deprecated. The application has been migrated to Vanilla JS in index.html.

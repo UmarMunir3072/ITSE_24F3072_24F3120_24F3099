@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Fast.Directory Login</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            fontFamily: { sans: ['Inter', 'sans-serif'] },
+            colors: {
+              uni: { 50: '#f0f9ff', 100: '#e0f2fe', 200: '#bae6fd', 300: '#7dd3fc', 400: '#38bdf8', 500: '#0ea5e9', 600: '#0284c7', 700: '#0369a1', 800: '#075985', 900: '#0c4a6e' }
+            }
+          }
+        }
+      }
+    </script>
+    <style> 
+      body { font-family: 'Inter', sans-serif; } 
+      /* Custom scrollbar for better look */
+      ::-webkit-scrollbar { width: 8px; }
+      ::-webkit-scrollbar-track { background: #f1f1f1; }
+      ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+      ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+      /* Animation classes */
+      .animate-in { animation: fadeIn 0.5s ease-out; }
+      @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+      .animate-pulse-slow { animation: pulseSlow 3s infinite; }
+      @keyframes pulseSlow { 0%, 100% { opacity: 1; } 50% { opacity: 0.95; } }
+    </style>
+<link rel="stylesheet" href="/index.css">
+</head>
+<body class="bg-gray-50 text-gray-900 h-screen overflow-hidden">
+    <div id="app" class="h-full w-full"></div>
+
+    <script>
+        // --- DATA & STATE ---
+        const ROLES = { STUDENT: 'Student', TEACHER: 'Teacher', ADMIN: 'Admin' };
+        // Storage Keys - Version bumped
+        const STORAGE_KEY_USERS = 'uniportal_db_v9'; 
+        const STORAGE_KEY_DATES = 'uniportal_dates_v9';
+        const STORAGE_KEY_ATTENDANCE = 'uniportal_attendance_v9';
+        const STORAGE_KEY_COURSES = 'uniportal_courses_v9';
+        const STORAGE_KEY_ASSIGNMENTS = 'uniportal_assignments_v9';
+        
+        // Initial Data Backups
+        const INITIAL_COURSES = [
+            { id: 'CS1002', name: 'Programming Fundamentals', code: 'CS-1002' },
+            { id: 'CS2001', name: 'Data Structures', code: 'CS-2001' },
+            { id: 'SE3001', name: 'Software Engineering', code: 'SE-3001' },
+            { id: 'MT1001', name: 'Calculus & Analytical Geometry', code: 'MT-1001' },
+            { id: 'SL1001', name: 'Technical & Business Writing', code: 'SL-1001' },
+        ];
+        
+        const INITIAL_DATES = ['Oct 24, 2023', 'Oct 22, 2023', 'Oct 20, 2023', 'Oct 18, 2023'];
+        
+        const DEMO_STUDENTS_INIT = [
+            { id: 'S1', name: 'Ali Khan', reg: '21K-3021' },
+            { id: 'S2', name: 'Sara Ahmed', reg: '21K-3022' },
+            { id: 'S3', name: 'Bilal Hassn', reg: '21K-3025' },
+            { id: 'S4', name: 'Zara Raza', reg: '21K-3100' },
+            { id: 'S5', name: 'Usman Ghani', reg: '21K-3112' },
+        ];
+
+        const DEMO_TEACHERS_INIT = [
+            { id: 'T1', name: 'Muhammad Talha Dar', reg: 'EMP-101' }
+        ];
+
+        const INITIAL_ANNOUNCEMENTS = [
+            { id: 1, title: 'Midterm Exam Schedule', date: 'Oct 25, 2023', content: 'The midterm examination schedule for Fall 2023 has been finalized.', audience: 'Student' },
+            { id: 2, title: 'Faculty Meeting', date: 'Oct 26, 2023', content: 'A mandatory faculty meeting will be held this Friday.', audience: 'Teacher' },
+            { id: 3, title: 'System Maintenance', date: 'Oct 20, 2023', content: 'The portal will be down for maintenance on Sunday.', audience: 'All' }
+        ];
+
+        // State Store
+        const state = {
+            isAuthenticated: false,
+            currentUser: null,
+            activeTab: 'dashboard',
+            mobileMenuOpen: false,
+            
+            // Data stores
+            users: [],
+            courses: [],
+            announcements: [...INITIAL_ANNOUNCEMENTS],
+            courseAssignments: {},
+            
+            // Feature states
+            login: { email: '', password: '', role: 'Student', captcha: '', captchaCode: '', captchaValid: false, loading: false, error: '' },
+            attendance: { view: 'courses', courseId: null, date: null, dates: [], markedData: {}, addingSession: false },
+            grades: { view: 'courses', courseId: null, studentId: null, editingData: null, expandedCategories: {} },
+            // Admin forms
+            adminUsers: { view: 'list', form: { name: '', reg: '', role: 'Student', password: '' } },
+            adminAssign: { view: 'list', courseForm: { name: '', code: '' } }, // Added courseForm
+            announcementsView: { view: 'list', form: { title: '', content: '', audience: 'All' } }
+        };
+
+        // Initialize Users (Mock Database)
+        function initData() {
+            // Load Users
+            const storedUsers = localStorage.getItem(STORAGE_KEY_USERS);
+            if (storedUsers) {
+                state.users = JSON.parse(storedUsers);
+            } else {
+                state.users = [
+                    ...DEMO_STUDENTS_INIT.map(s => ({ ...s, role: ROLES.STUDENT, email: `${s.reg.toLowerCase().replace('-', '')}@cfd.nu.edu.pk`, password: 'password123' })),
+                    ...DEMO_TEACHERS_INIT.map(t => ({ ...t, role: ROLES.TEACHER, email: `emp101@cfd.nu.edu.pk`, password: 'password123' }))
+                ];
+                saveUsers();
+            }
+
+            // Load Courses
+            const storedCourses = localStorage.getItem(STORAGE_KEY_COURSES);
+            if (storedCourses) {
+                state.courses = JSON.parse(storedCourses);
+            } else {
+                state.courses = [...INITIAL_COURSES];
+                saveCourses();
+            }
+
+            // Load Assignments
+            const storedAssignments = localStorage.getItem(STORAGE_KEY_ASSIGNMENTS);
+            if(storedAssignments) {
+                state.courseAssignments = JSON.parse(storedAssignments);
+            } else {
+                // Default Assignment for demo
+                const t1 = state.users.find(u => u.role === ROLES.TEACHER);
+                if(t1) {
+                    state.courseAssignments['CS1002'] = t1.id;
+                    state.courseAssignments['SE3001'] = t1.id;
+                    saveAssignments();
+                }
+            }
+
+            // Load Dates
+            const storedDates = localStorage.getItem(STORAGE_KEY_DATES);
+            if(storedDates) {
+                state.attendance.dates = JSON.parse(storedDates);
+            } else {
+                state.attendance.dates = [...INITIAL_DATES];
+                saveDates();
+            }
+
+            // Load Attendance Marks
+            const storedAttendance = localStorage.getItem(STORAGE_KEY_ATTENDANCE);
+            if(storedAttendance) {
+                state.attendance.markedData = JSON.parse(storedAttendance);
+            } else {
+                // Initialize default marks
+                const students = state.users.filter(u => u.role === ROLES.STUDENT);
+                INITIAL_DATES.forEach(date => {
+                    students.forEach(s => {
+                        state.attendance.markedData[`${date}-${s.id}`] = 'Present';
+                    });
+                });
+                saveAttendanceData();
+            }
+
+            generateCaptcha();
+        }
+
+        function saveUsers() { localStorage.setItem(STORAGE_KEY_USERS, JSON.stringify(state.users)); }
+        function saveDates() { localStorage.setItem(STORAGE_KEY_DATES, JSON.stringify(state.attendance.dates)); }
+        function saveAttendanceData() { localStorage.setItem(STORAGE_KEY_ATTENDANCE, JSON.stringify(state.attendance.markedData)); }
+        function saveCourses() { localStorage.setItem(STORAGE_KEY_COURSES, JSON.stringify(state.courses)); }
+        function saveAssignments() { localStorage.setItem(STORAGE_KEY_ASSIGNMENTS, JSON.stringify(state.courseAssignments)); }
+
+        // --- HELPERS ---
+        function generateCaptcha() {
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+            let result = '';
+            for (let i = 0; i < 5; i++) result += chars.charAt(Math.floor(Math.random() * chars.length));
+            state.login.captchaCode = result;
+            state.login.captcha = '';
+            state.login.captchaValid = false;
+            if(!state.isAuthenticated && document.getElementById('login-form')) {
+                const el = document.getElementById('captcha-display');
+                if(el) el.innerText = result;
+                const inp = document.getElementById('captcha-input');
+                if(inp) inp.value = '';
+            }
+        }
+
+        function generateMockGrades() {
+            return {
+                'Assignments': [{ id: 'a1', name: 'Assignment 1', obtained: 8, total: 10 }, { id: 'a2', name: 'Assignment 2', obtained: 9, total: 10 }],
+                'Quizzes': [{ id: 'q1', name: 'Quiz 1', obtained: 4, total: 5 }],
+                'Sessional 1': [{ id: 's1', name: 'Midterm', obtained: 12, total: 15 }],
+                'Sessional 2': [],
+                'Project': [{ id: 'p1', name: 'Final Project', obtained: 18, total: 20 }]
+            };
+        }
+
+        function getVisibleCourses() {
+            if (state.currentUser.role === ROLES.TEACHER) {
+                // Filter courses assigned to this teacher
+                return state.courses.filter(c => state.courseAssignments[c.id] === state.currentUser.id);
+            }
+            // Students and Admins see all active courses (or handle student enrollment later)
+            return state.courses;
+        }
+
+        function getMenuItems(role) {
+            const common = [{ id: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard', desc: 'Overview' }];
+            if (role === ROLES.STUDENT) {
+                return [ ...common, { id: 'view-attendance', label: 'Attendance', icon: 'calendar-check', desc: 'Check status' }, { id: 'view-marks', label: 'View Grades', icon: 'file-bar-chart', desc: 'Check results' }, { id: 'view-announcements', label: 'Announcements', icon: 'megaphone', desc: 'Latest updates' } ];
+            } else if (role === ROLES.TEACHER) {
+                return [ ...common, { id: 'mark-attendance', label: 'Mark Attendance', icon: 'calendar-check', desc: 'Record attendance' }, { id: 'upload-marks', label: 'Upload Marks', icon: 'file-bar-chart', desc: 'Submit grades' }, { id: 'view-announcements', label: 'Announcements', icon: 'megaphone', desc: 'View updates' } ];
+            } else if (role === ROLES.ADMIN) {
+                return [ ...common, { id: 'manage-users', label: 'Manage Users', icon: 'users', desc: 'Add/Remove users' }, { id: 'assign-teachers', label: 'Assign Teachers', icon: 'clipboard-list', desc: 'Allocate teachers' }, { id: 'manage-announcements', label: 'Announcements', icon: 'megaphone', desc: 'Post updates' } ];
+            }
+            return common;
+        }
+
+        // --- GLOBAL HANDLERS ---
+        window.actions = {
+            // Login
+            setLoginField: (field, value, shouldRender = false) => {
+                state.login[field] = value;
+                if(field === 'captcha') {
+                    state.login.captchaValid = value.toUpperCase() === state.login.captchaCode;
+                    const inp = document.getElementById('captcha-input');
+                    if(inp) {
+                        if(state.login.captchaValid) { inp.classList.add('border-green-500', 'bg-green-50'); inp.classList.remove('border-gray-300'); } 
+                        else { inp.classList.remove('border-green-500', 'bg-green-50'); inp.classList.add('border-gray-300'); }
+                    }
+                }
+                if (shouldRender) render();
+            },
+            refreshCaptcha: () => { generateCaptcha(); const el = document.getElementById('captcha-display'); if(el) el.innerText = state.login.captchaCode; },
+            login: (e) => {
+                e.preventDefault();
+                const { email, password, role, captchaValid } = state.login;
+                state.login.error = '';
+                if (!email || !password) { state.login.error = "Please fill all fields."; render(); return; }
+                if (!captchaValid) { state.login.error = "Invalid Captcha."; render(); return; }
+                state.login.loading = true; render();
+                setTimeout(() => {
+                    const user = state.users.find(u => u.email.toLowerCase() === email.toLowerCase());
+                    if (user) {
+                        if (password !== (user.password || 'password123')) { state.login.error = "Invalid Password."; state.login.loading = false; render(); return; }
+                        if (user.role !== role) { state.login.error = `Invalid Role. This account is for ${user.role}s.`; state.login.loading = false; render(); return; }
+                        state.currentUser = user;
+                    } else {
+                         if(role === ROLES.ADMIN && email === 'admin@cfd.nu.edu.pk' && password === 'password123') {
+                            state.currentUser = { name: 'System Admin', email, role: ROLES.ADMIN, id: 'admin_1', reg: 'ADM-001' };
+                        } else {
+                            state.login.error = "User not found or invalid credentials."; state.login.loading = false; render(); return;
+                        }
+                    }
+                    state.isAuthenticated = true; state.login.loading = false; state.activeTab = 'dashboard'; render();
+                }, 600);
+            },
+            logout: () => { state.isAuthenticated = false; state.currentUser = null; state.login = { email: '', password: '', role: 'Student', captcha: '', captchaCode: '', captchaValid: false, loading: false, error: '' }; render(); setTimeout(generateCaptcha, 0); },
+            setTab: (tabId) => {
+                state.activeTab = tabId; state.mobileMenuOpen = false;
+                state.attendance.view = 'courses'; state.grades.view = 'courses';
+                state.adminUsers.view = 'list'; state.adminAssign.view = 'list'; state.announcementsView.view = 'list';
+                render();
+            },
+            toggleMobileMenu: () => { state.mobileMenuOpen = !state.mobileMenuOpen; render(); },
+
+            // Attendance
+            attSelectCourse: (id) => { if(state.currentUser.role === ROLES.TEACHER) state.attendance.view = 'dates'; else state.attendance.view = 'history'; state.attendance.courseId = id; render(); },
+            attSelectDate: (date) => { state.attendance.view = 'students'; state.attendance.date = date; render(); },
+            attStartAddSession: () => { state.attendance.addingSession = true; render(); },
+            attCancelAddSession: () => { state.attendance.addingSession = false; render(); },
+            attConfirmAddSession: () => {
+                const inp = document.getElementById('new-session-date');
+                const date = inp ? inp.value : null;
+                if (date) {
+                    if(!state.attendance.dates.includes(date)) {
+                        state.attendance.dates.unshift(date); saveDates();
+                        const students = state.users.filter(u => u.role === ROLES.STUDENT);
+                        students.forEach(s => { state.attendance.markedData[`${date}-${s.id}`] = 'Present'; });
+                        saveAttendanceData();
+                        state.attendance.addingSession = false; state.attendance.date = date; state.attendance.view = 'students'; render();
+                    } else { alert("Session date already exists."); }
+                } else { alert("Please enter a valid date."); }
+            },
+            attBack: (toView) => { state.attendance.view = toView; if(toView === 'courses') { state.attendance.courseId = null; state.attendance.date = null; } render(); },
+            attToggleStatus: (studentId, status) => { const key = `${state.attendance.date}-${studentId}`; state.attendance.markedData[key] = status; render(); },
+            attSave: () => { saveAttendanceData(); alert('Attendance Saved Successfully!'); window.actions.attBack('dates'); },
+
+            // Grades
+            grdSelectCourse: (id) => { if(state.currentUser.role === ROLES.TEACHER) state.grades.view = 'student-list'; else { state.grades.view = 'details'; state.grades.editingData = generateMockGrades(); state.grades.expandedCategories['Assignments'] = true; } state.grades.courseId = id; render(); },
+            grdSelectStudent: (sid) => { state.grades.view = 'details'; state.grades.studentId = sid; state.grades.editingData = generateMockGrades(); state.grades.expandedCategories['Assignments'] = true; render(); },
+            grdToggleCategory: (cat) => { state.grades.expandedCategories[cat] = !state.grades.expandedCategories[cat]; render(); },
+            grdUpdateVal: (cat, idx, field, val) => { state.grades.editingData[cat][idx][field] = parseFloat(val) || 0; },
+            grdAddItem: (cat) => { state.grades.editingData[cat].push({ id: Date.now(), name: 'New Item', obtained: 0, total: 10 }); render(); },
+            grdDeleteItem: (cat, idx) => { state.grades.editingData[cat].splice(idx, 1); render(); },
+            grdSave: () => { alert('Grades Saved Successfully!'); if(state.currentUser.role === ROLES.STUDENT) window.actions.grdBack('courses'); else window.actions.grdBack('student-list'); },
+            grdBack: (toView) => { state.grades.view = toView; render(); },
+
+            // Admin: Users
+            admToggleUserView: (view) => { state.adminUsers.view = view; render(); },
+            admSetUserField: (field, val) => { state.adminUsers.form[field] = val; },
+            admSetUserRole: (role) => { state.adminUsers.form.role = role; render(); },
+            admCreateUser: (e) => {
+                e.preventDefault();
+                const { name, reg, role, password } = state.adminUsers.form;
+                if (!name || !reg) { alert("Name and ID are required"); return; }
+                const email = `${reg.toLowerCase().replace(/[^a-z0-9]/g, '')}@cfd.nu.edu.pk`;
+                state.users.unshift({ id: 'u'+Date.now(), name, reg, role, email, password: password || 'password123' });
+                saveUsers(); 
+                alert(`User Created!\nEmail: ${email}\nPassword: ${password || 'password123'}`);
+                state.adminUsers.form = { name: '', reg: '', role: 'Student', password: '' }; state.adminUsers.view = 'list'; render();
+            },
+            admDeleteUser: (id) => { if(confirm('Are you sure?')) { state.users = state.users.filter(u => String(u.id) !== String(id)); saveUsers(); render(); } },
+
+            // Admin: Assign & Course
+            admToggleAssignView: (view) => { state.adminAssign.view = view; render(); },
+            admSetCourseField: (field, val) => { state.adminAssign.courseForm[field] = val; },
+            admCreateCourse: () => {
+                const { name, code } = state.adminAssign.courseForm;
+                if(!name || !code) { alert("Name and Code are required"); return; }
+                state.courses.push({ id: code.replace(/\s/g,''), name, code });
+                saveCourses();
+                alert('Course Added!');
+                state.adminAssign.courseForm = { name: '', code: '' };
+                state.adminAssign.view = 'list';
+                render();
+            },
+            admAssignTeacher: (courseId, teacherId) => { state.courseAssignments[courseId] = teacherId; }, // Updates state only
+            admSaveAssignments: () => { saveAssignments(); alert('Assignments Saved Successfully!'); },
+
+            // Announcements
+            annToggleView: (view) => { state.announcementsView.view = view; render(); },
+            annSetForm: (field, val) => { state.announcementsView.form[field] = val; },
+            annPublish: () => { const { title, content, audience } = state.announcementsView.form; if(!title || !content) return; state.announcements.unshift({ id: Date.now(), title, content, audience, date: new Date().toLocaleDateString() }); state.announcementsView.form = { title: '', content: '', audience: 'All' }; state.announcementsView.view = 'list'; render(); }
+        };
+
+        // --- RENDERERS ---
+        function renderLogin() {
+            const { email, password, role, captchaCode, error, loading } = state.login;
+            const placeholderEmail = role === ROLES.ADMIN ? 'admin@cfd.nu.edu.pk' : `${role.toLowerCase()}@cfd.nu.edu.pk`;
+            return `
+            <div class="min-h-screen bg-white flex items-center justify-center p-4 relative overflow-hidden">
+                <div class="absolute inset-0 pointer-events-none"><div class="absolute top-0 left-1/4 w-px h-full bg-uni-50 -skew-x-12"></div><div class="absolute top-0 left-2/4 w-px h-full bg-uni-50 -skew-x-12"></div></div>
+                <div class="relative z-10 w-full max-w-md flex flex-col items-center">
+                    <h1 class="text-4xl font-extrabold text-gray-900 mb-8 font-sans">Fast<span class="text-uni-600">.Directory</span></h1>
+                    <div class="w-full bg-white rounded-2xl shadow-2xl overflow-hidden border border-gray-100">
+                        <div class="bg-uni-900 px-8 py-6 text-white text-center relative overflow-hidden">
+                            <div class="absolute inset-0 bg-gradient-to-br from-uni-600 to-uni-900 opacity-90"></div>
+                            <div class="relative z-10"><div class="mx-auto w-12 h-12 bg-white/20 rounded-full flex items-center justify-center mb-3 backdrop-blur-sm"><i data-lucide="graduation-cap" class="text-white w-7 h-7"></i></div><h2 class="text-2xl font-bold">Welcome Back</h2><p class="text-uni-100 text-sm mt-1">Please log in to your portal</p></div>
+                        </div>
+                        <div class="p-8">
+                            <form onsubmit="window.actions.login(event)" class="space-y-6">
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">Role</label><div class="relative"><select onchange="window.actions.setLoginField('role', this.value, true)" class="w-full pl-10 py-3 border rounded-lg border-gray-300 focus:ring-2 focus:ring-uni-500"><option value="Student" ${role==='Student'?'selected':''}>Student</option><option value="Teacher" ${role==='Teacher'?'selected':''}>Teacher</option><option value="Admin" ${role==='Admin'?'selected':''}>Admin</option></select><div class="absolute left-3 top-3.5 text-gray-400"><i data-lucide="${role==='Admin'?'shield-check':role==='Teacher'?'school':'graduation-cap'}" class="w-5 h-5"></i></div></div></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">Email</label><div class="relative"><input type="email" value="${email}" oninput="window.actions.setLoginField('email', this.value)" placeholder="${placeholderEmail}" class="w-full pl-10 py-3 border rounded-lg border-gray-300 focus:ring-2 focus:ring-uni-500"><div class="absolute left-3 top-3.5 text-gray-400"><i data-lucide="user" class="w-5 h-5"></i></div></div></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">Password</label><div class="relative"><input type="password" value="${password}" oninput="window.actions.setLoginField('password', this.value)" placeholder="••••••••" class="w-full pl-10 py-3 border rounded-lg border-gray-300 focus:ring-2 focus:ring-uni-500"><div class="absolute left-3 top-3.5 text-gray-400"><i data-lucide="lock" class="w-5 h-5"></i></div></div></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-1">Captcha</label><div class="flex items-center space-x-3 mb-2"><div id="captcha-display" class="w-32 h-12 bg-gray-100 border border-gray-300 rounded flex items-center justify-center font-mono text-xl font-bold tracking-widest select-none">${captchaCode}</div><button type="button" onclick="window.actions.refreshCaptcha()" class="p-2 text-gray-500 hover:text-uni-600"><i data-lucide="refresh-cw" class="w-5 h-5"></i></button></div><input id="captcha-input" type="text" oninput="window.actions.setLoginField('captcha', this.value)" placeholder="Enter code" class="w-full px-4 py-2 border rounded-lg border-gray-300 focus:ring-2 focus:ring-uni-500"></div>
+                                ${error ? `<div class="text-red-500 text-sm text-center bg-red-50 py-2 rounded animate-pulse">${error}</div>` : ''}
+                                <button type="submit" ${loading ? 'disabled' : ''} class="w-full py-3 bg-uni-600 hover:bg-uni-700 text-white font-semibold rounded-lg shadow-md transition-all active:scale-95 disabled:opacity-70">${loading ? 'Verifying...' : 'Sign In'}</button>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            </div>`;
+        }
+
+        function renderSidebar() {
+            const items = getMenuItems(state.currentUser.role);
+            return `
+            <aside class="hidden md:flex flex-col w-72 bg-white border-r border-gray-200 z-20 shadow-sm relative h-full">
+                <div class="p-6 border-b border-gray-100 flex items-center space-x-3"><div class="w-10 h-10 bg-uni-600 rounded-xl flex items-center justify-center text-white shadow-lg"><i data-lucide="school" class="w-6 h-6"></i></div><div><h1 class="text-xl font-bold tracking-tight text-gray-900">Fast.Directory</h1><p class="text-xs text-gray-400">University Portal</p></div></div>
+                <nav class="flex-1 overflow-y-auto py-6 px-4 space-y-1">
+                    ${items.map(i => `<button onclick="window.actions.setTab('${i.id}')" class="w-full flex items-center space-x-3 px-4 py-3 rounded-xl transition-all group ${state.activeTab === i.id ? 'bg-uni-50 text-uni-700 ring-1 ring-uni-200' : 'text-gray-500 hover:bg-gray-50 hover:text-gray-900'}"><i data-lucide="${i.icon}" class="w-5 h-5 ${state.activeTab === i.id ? 'text-uni-600' : 'text-gray-400 group-hover:text-gray-600'}"></i><div class="text-left"><span class="block text-sm font-medium ${state.activeTab === i.id ? 'font-semibold' : ''}">${i.label}</span><span class="block text-[10px] ${state.activeTab === i.id ? 'text-uni-400' : 'text-gray-300'}">${i.desc}</span></div></button>`).join('')}
+                </nav>
+                <div class="p-4 border-t border-gray-100"><div onclick="window.actions.setTab('dashboard')" class="flex items-center space-x-3 p-3 rounded-xl bg-gray-50 border border-gray-100 cursor-pointer hover:bg-gray-100"><div class="w-10 h-10 rounded-full bg-gradient-to-tr from-gray-700 to-gray-900 text-white flex items-center justify-center font-bold shadow-md">${state.currentUser.name.charAt(0)}</div><div class="flex-1 min-w-0"><p class="text-sm font-bold text-gray-900 truncate">${state.currentUser.name}</p><p class="text-xs text-gray-500 truncate">${state.currentUser.role}</p></div><button onclick="event.stopPropagation(); window.actions.logout()" class="text-gray-400 hover:text-red-500 p-1"><i data-lucide="log-out" class="w-4 h-4"></i></button></div></div>
+            </aside>`;
+        }
+        
+        function renderMobileHeader() {
+            return `
+            <div class="md:hidden fixed top-0 left-0 right-0 h-16 bg-white border-b border-gray-200 z-30 flex items-center justify-between px-4 shadow-sm">
+                <button onclick="window.actions.toggleMobileMenu()" class="text-gray-600 p-2"><i data-lucide="menu" class="w-6 h-6"></i></button><span class="text-lg font-bold text-gray-900">Fast.Directory</span><div class="w-8"></div>
+            </div>
+            ${state.mobileMenuOpen ? `<div class="fixed inset-0 z-40 md:hidden"><div class="absolute inset-0 bg-gray-900/50 backdrop-blur-sm" onclick="window.actions.toggleMobileMenu()"></div><div class="absolute top-0 left-0 w-64 h-full bg-white shadow-2xl p-4 animate-in slide-in-from-left"><div class="flex justify-between items-center mb-8"><h2 class="text-xl font-bold text-gray-900">Menu</h2><button onclick="window.actions.toggleMobileMenu()" class="p-2 text-gray-500 hover:text-gray-900"><i data-lucide="x" class="w-6 h-6"></i></button></div><nav class="space-y-2">${getMenuItems(state.currentUser.role).map(i => `<button onclick="window.actions.setTab('${i.id}')" class="w-full flex items-center space-x-3 px-4 py-3 rounded-lg transition-colors ${state.activeTab === i.id ? 'bg-uni-50 text-uni-600' : 'text-gray-600 hover:bg-gray-50'}"><i data-lucide="${i.icon}" class="w-5 h-5"></i><span class="font-medium">${i.label}</span></button>`).join('')}<div class="pt-6 mt-6 border-t border-gray-100"><button onclick="window.actions.logout()" class="w-full flex items-center space-x-3 px-4 py-3 text-red-500 hover:bg-red-50 rounded-lg"><i data-lucide="log-out" class="w-5 h-5"></i><span class="font-medium">Sign Out</span></button></div></nav></div></div>` : ''}`;
+        }
+
+        // --- DASHBOARD ---
+        function renderDashboard() {
+            const role = state.currentUser.role;
+            const isStudent = role === ROLES.STUDENT;
+            const cardClass = "rounded-2xl p-6 text-white shadow-lg transform hover:scale-105 transition-all";
+            let statsCards = '';
+
+            const activeCourses = getVisibleCourses(); // DYNAMIC FILTERED COURSES
+
+            if (isStudent) {
+                 statsCards = `
+                    <div class="bg-gradient-to-br from-purple-500 to-purple-700 ${cardClass} shadow-purple-200"><div class="flex justify-between items-start mb-4"><div class="p-2 bg-white/20 rounded-lg"><i data-lucide="graduation-cap" class="text-white w-6 h-6"></i></div><span class="bg-white/20 px-2 py-1 rounded text-xs">CGPA</span></div><h3 class="text-4xl font-bold mb-1">3.54</h3></div>
+                    <div class="bg-gradient-to-br from-uni-500 to-uni-700 ${cardClass} shadow-uni-200"><div class="flex justify-between items-start mb-4"><div class="p-2 bg-white/20 rounded-lg"><i data-lucide="book-open" class="text-white w-6 h-6"></i></div><span class="bg-white/20 px-2 py-1 rounded text-xs">Active</span></div><h3 class="text-4xl font-bold mb-1">${activeCourses.length}</h3><p class="text-uni-100 text-sm">Courses</p></div>
+                 `;
+            } else if (role === ROLES.ADMIN) {
+                 const sCount = state.users.filter(u => u.role === ROLES.STUDENT).length;
+                 const tCount = state.users.filter(u => u.role === ROLES.TEACHER).length;
+                 statsCards = `
+                    <div class="bg-gradient-to-br from-blue-500 to-blue-700 ${cardClass} shadow-blue-200"><div class="flex justify-between items-start mb-4"><div class="p-2 bg-white/20 rounded-lg"><i data-lucide="graduation-cap" class="text-white w-6 h-6"></i></div><span class="bg-white/20 px-2 py-1 rounded text-xs">Students</span></div><h3 class="text-4xl font-bold mb-1">${sCount}</h3><p class="text-blue-100 text-sm">Registered Students</p></div>
+                    <div class="bg-gradient-to-br from-emerald-500 to-emerald-700 ${cardClass} shadow-emerald-200"><div class="flex justify-between items-start mb-4"><div class="p-2 bg-white/20 rounded-lg"><i data-lucide="users" class="text-white w-6 h-6"></i></div><span class="bg-white/20 px-2 py-1 rounded text-xs">Teachers</span></div><h3 class="text-4xl font-bold mb-1">${tCount}</h3><p class="text-emerald-100 text-sm">Faculty Members</p></div>
+                 `;
+            } else {
+                // Teacher (Filtered)
+                statsCards = `<div class="bg-gradient-to-br from-uni-500 to-uni-700 ${cardClass} shadow-uni-200"><div class="flex justify-between items-start mb-4"><div class="p-2 bg-white/20 rounded-lg"><i data-lucide="book-open" class="text-white w-6 h-6"></i></div><span class="bg-white/20 px-2 py-1 rounded text-xs">Assigned</span></div><h3 class="text-4xl font-bold mb-1">${activeCourses.length}</h3><p class="text-uni-100 text-sm">Courses</p></div>`;
+            }
+
+            return `
+            <div class="animate-pulse-slow">
+                <div class="mb-8"><h1 class="text-3xl font-bold text-gray-900">Good Morning, ${state.currentUser.name}!</h1></div>
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
+                    ${statsCards}
+                    ${isStudent ? `<div class="bg-white rounded-2xl p-6 border border-gray-100 shadow-sm hover:shadow-md"><div class="flex items-center space-x-3 mb-2"><i data-lucide="calendar-check" class="text-orange-500 w-6 h-6"></i><h3 class="text-lg font-bold text-gray-800">Next Class</h3></div><p class="text-gray-500 text-sm mb-3">Today, 10:30 AM</p><div class="bg-orange-50 rounded-lg p-3 border border-orange-100"><p class="font-semibold text-orange-800 text-sm">Software Engineering</p><p class="text-orange-600 text-xs">Room CS-102</p></div></div>` : ''}
+                </div>
+            </div>`;
+        }
+
+        // --- ADMIN MODULES ---
+        function renderAdminModules() {
+            if (state.activeTab === 'manage-users') {
+                if (state.adminUsers.view === 'create') {
+                    const { name, reg, role, password } = state.adminUsers.form;
+                    return `
+                    <div class="max-w-2xl mx-auto">
+                        <div class="flex items-center mb-6"><button onclick="window.actions.admToggleUserView('list')" class="mr-4 p-2 rounded-full hover:bg-gray-100"><i data-lucide="arrow-left"></i></button><h2 class="text-2xl font-bold">Add New User</h2></div>
+                        <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-8">
+                            <form onsubmit="window.actions.admCreateUser(event)" class="space-y-6">
+                                <div><label class="block text-sm font-medium text-gray-700 mb-2">Role</label><div class="grid grid-cols-2 gap-4"><button type="button" onclick="window.actions.admSetUserRole('Student')" class="py-3 px-4 rounded-lg border-2 ${role === 'Student' ? 'border-uni-500 bg-uni-50 text-uni-700' : 'border-gray-200'}">Student</button><button type="button" onclick="window.actions.admSetUserRole('Teacher')" class="py-3 px-4 rounded-lg border-2 ${role === 'Teacher' ? 'border-uni-500 bg-uni-50 text-uni-700' : 'border-gray-200'}">Teacher</button></div></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-2">Full Name</label><input type="text" required value="${name}" oninput="window.actions.admSetUserField('name', this.value)" class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-uni-500"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-2">${role === 'Student' ? 'Registration Number (e.g. 21K-1234)' : 'Employee ID (e.g. EMP-001)'}</label><input type="text" required value="${reg}" oninput="window.actions.admSetUserField('reg', this.value)" class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-uni-500"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-2">Password</label><input type="text" required value="${password}" oninput="window.actions.admSetUserField('password', this.value)" placeholder="Default: password123" class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-uni-500"></div>
+                                <div class="pt-4 flex justify-end"><button type="submit" class="bg-uni-600 text-white px-8 py-2.5 rounded-lg font-semibold hover:bg-uni-700">Create Account</button></div>
+                            </form>
+                        </div>
+                    </div>`;
+                }
+                return `
+                <div>
+                    <div class="flex justify-between items-center mb-6"><h2 class="text-2xl font-bold flex items-center"><i data-lucide="users" class="mr-3 text-uni-600"></i>Manage Users</h2><button onclick="window.actions.admToggleUserView('create')" class="flex items-center space-x-2 bg-uni-600 text-white px-4 py-2 rounded-lg font-medium"><i data-lucide="user-plus" class="w-4 h-4"></i><span>Add User</span></button></div>
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden"><div class="max-h-[600px] overflow-y-auto"><table class="w-full text-left"><thead class="bg-gray-50 border-b border-gray-200 sticky top-0"><tr><th class="px-6 py-3 text-xs font-semibold text-gray-500 uppercase">Name</th><th class="px-6 py-3 text-xs font-semibold text-gray-500 uppercase">Role</th><th class="px-6 py-3 text-xs font-semibold text-gray-500 uppercase">ID / Reg</th><th class="px-6 py-3 text-xs font-semibold text-gray-500 uppercase">Login Email</th><th class="px-6 py-3 text-right">Action</th></tr></thead><tbody class="divide-y divide-gray-100">${state.users.map(u => `<tr class="hover:bg-gray-50"><td class="px-6 py-4 font-medium">${u.name}</td><td class="px-6 py-4"><span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${u.role === 'Teacher' ? 'bg-purple-100 text-purple-800' : 'bg-blue-100 text-blue-800'}">${u.role}</span></td><td class="px-6 py-4 text-gray-500 font-mono text-sm">${u.reg}</td><td class="px-6 py-4 text-gray-500 font-mono text-xs">${u.email}</td><td class="px-6 py-4 text-right"><button onclick="event.stopPropagation(); window.actions.admDeleteUser('${u.id}')" class="text-gray-400 hover:text-red-500 transition-colors bg-white border border-gray-200 p-2 rounded-lg shadow-sm" title="Delete User"><i data-lucide="trash-2" class="w-4 h-4 pointer-events-none"></i></button></td></tr>`).join('')}</tbody></table></div></div>
+                </div>`;
+            }
+            if (state.activeTab === 'assign-teachers') {
+                const teachers = state.users.filter(u => u.role === ROLES.TEACHER);
+                
+                if (state.adminAssign.view === 'create') {
+                     const { name, code } = state.adminAssign.courseForm;
+                     return `
+                     <div class="max-w-2xl mx-auto">
+                        <div class="flex items-center mb-6"><button onclick="window.actions.admToggleAssignView('list')" class="mr-4 p-2 rounded-full hover:bg-gray-100"><i data-lucide="arrow-left"></i></button><h2 class="text-2xl font-bold">Add New Course</h2></div>
+                        <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-8">
+                            <div class="space-y-6">
+                                <div><label class="block text-sm font-medium text-gray-700 mb-2">Course Name</label><input type="text" value="${name}" oninput="window.actions.admSetCourseField('name', this.value)" class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-uni-500"></div>
+                                <div><label class="block text-sm font-medium text-gray-700 mb-2">Course Code</label><input type="text" value="${code}" oninput="window.actions.admSetCourseField('code', this.value)" placeholder="e.g. CS-1001" class="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-uni-500"></div>
+                                <div class="pt-4 flex justify-end"><button onclick="window.actions.admCreateCourse()" class="bg-uni-600 text-white px-8 py-2.5 rounded-lg font-semibold hover:bg-uni-700">Add Course</button></div>
+                            </div>
+                        </div>
+                     </div>`;
+                }
+
+                return `
+                <div>
+                    <div class="flex justify-between items-center mb-6">
+                        <h2 class="text-2xl font-bold flex items-center"><i data-lucide="clipboard-list" class="mr-3 text-uni-600"></i>Assign Teachers</h2>
+                        <div class="flex space-x-2">
+                             <button onclick="window.actions.admToggleAssignView('create')" class="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded-lg font-medium hover:bg-gray-50 flex items-center space-x-2"><i data-lucide="plus" class="w-4 h-4"></i><span>Add Course</span></button>
+                             <button onclick="window.actions.admSaveAssignments()" class="bg-uni-600 text-white px-4 py-2 rounded-lg font-medium hover:bg-uni-700 flex items-center space-x-2"><i data-lucide="save" class="w-4 h-4"></i><span>Save Changes</span></button>
+                        </div>
+                    </div>
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+                        <table class="w-full text-left">
+                             <thead class="bg-gray-50 border-b border-gray-200"><tr><th class="px-6 py-4 text-xs font-semibold text-gray-500 uppercase">Course</th><th class="px-6 py-4 text-xs font-semibold text-gray-500 uppercase">Teacher</th></tr></thead>
+                             <tbody class="divide-y divide-gray-100">
+                                ${state.courses.map(c => `
+                                    <tr class="hover:bg-gray-50">
+                                        <td class="px-6 py-4"><div class="font-medium">${c.name}</div><div class="text-xs text-gray-500">${c.code}</div></td>
+                                        <td class="px-6 py-4">
+                                            <select onchange="window.actions.admAssignTeacher('${c.id}', this.value)" class="border border-gray-300 rounded p-2 text-sm w-full">
+                                                <option value="">Select Teacher...</option>
+                                                ${teachers.map(t => `<option value="${t.id}" ${state.courseAssignments[c.id] === t.id ? 'selected' : ''}>${t.name} (${t.reg})</option>`).join('')}
+                                            </select>
+                                        </td>
+                                    </tr>
+                                `).join('')}
+                             </tbody>
+                        </table>
+                    </div>
+                </div>`;
+            }
+        }
+
+        function renderAttendance() {
+            const { view, date, markedData, dates, addingSession } = state.attendance;
+            const isTeacher = state.currentUser.role === ROLES.TEACHER;
+            const visibleCourses = getVisibleCourses(); // Filtered
+
+            if (view === 'courses') {
+                return `
+                <div>
+                    <h2 class="text-2xl font-bold text-gray-900 mb-6 flex items-center"><i data-lucide="book-open" class="mr-3 text-uni-600"></i>Select Course</h2>
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                        ${visibleCourses.map(c => `
+                            <div onclick="window.actions.attSelectCourse('${c.id}')" class="bg-white p-6 rounded-xl shadow-sm border border-gray-100 hover:border-uni-300 hover:shadow-md cursor-pointer group">
+                                <div class="flex justify-between items-start mb-4"><div class="w-12 h-12 bg-uni-50 rounded-lg flex items-center justify-center text-uni-600 group-hover:bg-uni-600 group-hover:text-white transition-colors"><i data-lucide="book-open"></i></div><span class="bg-gray-100 text-gray-600 text-xs px-2 py-1 rounded font-medium">${c.code}</span></div><h3 class="text-lg font-bold text-gray-800">${c.name}</h3>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>`;
+            }
+            if (view === 'dates') {
+                return `
+                <div>
+                    <div class="flex justify-between items-center mb-6"><div class="flex items-center"><button onclick="window.actions.attBack('courses')" class="mr-4 p-2 rounded-full hover:bg-gray-100"><i data-lucide="arrow-left"></i></button><h2 class="text-2xl font-bold">Select Date</h2></div>${isTeacher ? `<button onclick="window.actions.attStartAddSession()" class="bg-uni-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-uni-700 flex items-center"><i data-lucide="plus" class="w-4 h-4 mr-2"></i>Add Session</button>` : ''}</div>
+                    ${addingSession ? `<div class="bg-white p-4 rounded-xl shadow-sm border border-uni-200 mb-4 animate-in"><label class="block text-sm font-medium text-gray-700 mb-2">Enter Session Date</label><div class="flex gap-2"><input type="text" id="new-session-date" placeholder="e.g. Oct 28, 2023" class="flex-1 border rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-uni-500"><button onclick="window.actions.attConfirmAddSession()" class="bg-uni-600 text-white px-4 py-2 rounded-lg text-sm font-medium">Save</button><button onclick="window.actions.attCancelAddSession()" class="bg-gray-200 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium">Cancel</button></div></div>` : ''}
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden divide-y divide-gray-100">${dates.map(d => `<div onclick="window.actions.attSelectDate('${d}')" class="p-4 hover:bg-uni-50 cursor-pointer flex justify-between items-center group"><span class="font-medium text-gray-700">${d}</span><span class="text-sm text-gray-400 flex items-center">View <i data-lucide="chevron-right" class="ml-2 w-4 h-4"></i></span></div>`).join('')}</div>
+                </div>`;
+            }
+            if (view === 'students') {
+                const students = state.users.filter(u => u.role === ROLES.STUDENT);
+                return `
+                <div>
+                    <div class="flex items-center justify-between mb-6"><div class="flex items-center"><button onclick="window.actions.attBack('dates')" class="mr-4 p-2 rounded-full hover:bg-gray-100"><i data-lucide="arrow-left"></i></button><div><h2 class="text-xl font-bold">Student List</h2><p class="text-uni-600 text-sm">${date}</p></div></div><button onclick="window.actions.attSave()" class="bg-uni-600 hover:bg-uni-700 text-white px-6 py-2 rounded-lg font-semibold shadow-sm">Save</button></div>
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden"><table class="w-full text-left"><thead class="bg-gray-50 border-b border-gray-200"><tr><th class="px-6 py-4 text-xs font-semibold text-gray-500 uppercase">Name</th><th class="px-6 py-4 text-xs font-semibold text-gray-500 uppercase text-right">Status</th></tr></thead><tbody class="divide-y divide-gray-100">${students.map(s => { const key = `${date}-${s.id}`; const status = markedData[key] || 'Present'; return `<tr class="hover:bg-gray-50"><td class="px-6 py-4"><div class="font-medium text-gray-900">${s.name}</div><div class="text-xs text-gray-400">${s.reg}</div></td><td class="px-6 py-4 text-right"><div class="inline-flex bg-gray-100 rounded-lg p-1"><button onclick="window.actions.attToggleStatus('${s.id}', 'Present')" class="px-3 py-1.5 rounded-md text-sm font-medium flex items-center space-x-1 ${status === 'Present' ? 'bg-white text-green-700 shadow-sm ring-1 ring-black/5' : 'text-gray-500'}"><i data-lucide="check-circle-2" class="w-4 h-4"></i><span>Present</span></button><button onclick="window.actions.attToggleStatus('${s.id}', 'Absent')" class="px-3 py-1.5 rounded-md text-sm font-medium flex items-center space-x-1 ${status === 'Absent' ? 'bg-white text-red-700 shadow-sm ring-1 ring-black/5' : 'text-gray-500'}"><i data-lucide="x-circle" class="w-4 h-4"></i><span>Absent</span></button></div></td></tr>`; }).join('')}</tbody></table></div>
+                </div>`;
+            }
+            if (view === 'history') { 
+                 return `
+                <div>
+                    <div class="flex items-center mb-6"><button onclick="window.actions.attBack('courses')" class="mr-4 p-2 rounded-full hover:bg-gray-100"><i data-lucide="arrow-left"></i></button><h2 class="text-2xl font-bold">Attendance History</h2></div>
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden"><table class="w-full text-left"><thead class="bg-gray-50 border-b border-gray-200"><tr><th class="px-6 py-4 text-xs font-semibold text-gray-500 uppercase">Date</th><th class="px-6 py-4 text-xs font-semibold text-gray-500 uppercase text-right">Status</th></tr></thead><tbody class="divide-y divide-gray-100">${dates.map((d, i) => `<tr class="hover:bg-gray-50"><td class="px-6 py-4 text-gray-800">${d}</td><td class="px-6 py-4 text-right"><span class="inline-flex px-2.5 py-0.5 rounded-full text-xs font-medium ${i%3===0 ? 'bg-red-100 text-red-800' : 'bg-green-100 text-green-800'}">${i%3===0 ? 'Absent' : 'Present'}</span></td></tr>`).join('')}</tbody></table></div>
+                </div>`;
+            }
+        }
+
+        function renderGrades() {
+             const { view, editingData, expandedCategories } = state.grades;
+             const isStudent = state.currentUser.role === ROLES.STUDENT;
+             const visibleCourses = getVisibleCourses(); // Filtered
+
+             if (view === 'courses') {
+                return `
+                <div>
+                    <h2 class="text-2xl font-bold text-gray-900 mb-6 flex items-center"><i data-lucide="file-bar-chart" class="mr-3 text-uni-600"></i>Select Course (Grades)</h2>
+                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                        ${visibleCourses.map(c => `
+                            <div onclick="window.actions.grdSelectCourse('${c.id}')" class="bg-white p-6 rounded-xl shadow-sm border border-gray-100 hover:border-uni-300 hover:shadow-md cursor-pointer group">
+                                <div class="flex justify-between items-start mb-4"><div class="w-12 h-12 bg-uni-50 rounded-lg flex items-center justify-center text-uni-600 group-hover:bg-uni-600 group-hover:text-white transition-colors"><i data-lucide="book-open"></i></div><span class="bg-gray-100 text-gray-600 text-xs px-2 py-1 rounded font-medium">${c.code}</span></div><h3 class="text-lg font-bold text-gray-800">${c.name}</h3>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>`;
+            }
+             if (view === 'student-list') {
+                const students = state.users.filter(u => u.role === ROLES.STUDENT);
+                return `
+                <div>
+                    <div class="flex items-center mb-6"><button onclick="window.actions.grdBack('courses')" class="mr-4 p-2 rounded-full hover:bg-gray-100"><i data-lucide="arrow-left"></i></button><h2 class="text-2xl font-bold">Select Student</h2></div>
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden divide-y divide-gray-100">${students.map(s => `<div onclick="window.actions.grdSelectStudent('${s.id}')" class="p-4 hover:bg-uni-50 cursor-pointer flex justify-between items-center group"><div class="flex items-center space-x-3"><div class="w-8 h-8 rounded-full bg-uni-100 text-uni-700 flex items-center justify-center font-bold text-xs">${s.name.charAt(0)}</div><div><p class="font-medium text-gray-900">${s.name}</p><p class="text-xs text-gray-400">${s.reg}</p></div></div><i data-lucide="edit-3" class="w-4 h-4 text-gray-400"></i></div>`).join('')}</div>
+                </div>`;
+            }
+             if (view === 'details') {
+                 let totalObt = 0, totalMax = 0; const cats = Object.keys(editingData); cats.forEach(c => editingData[c].forEach(i => { totalObt += i.obtained; totalMax += i.total; })); const pct = totalMax > 0 ? ((totalObt/totalMax)*100).toFixed(1) : 0;
+                return `
+                <div class="pb-12">
+                    <div class="flex items-center justify-between mb-6"><div class="flex items-center"><button onclick="window.actions.grdBack('${isStudent ? 'courses' : 'student-list'}')" class="mr-4 p-2 rounded-full hover:bg-gray-100"><i data-lucide="arrow-left"></i></button><h2 class="text-xl font-bold">${isStudent ? 'My Grades' : 'Edit Grades'}</h2></div>${!isStudent ? `<button onclick="window.actions.grdSave()" class="bg-uni-600 hover:bg-uni-700 text-white px-6 py-2 rounded-lg font-semibold shadow-sm flex items-center space-x-2"><i data-lucide="save" class="w-4 h-4"></i><span>Save</span></button>` : ''}</div>
+                    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                        <div class="lg:col-span-2 space-y-4">
+                            ${cats.map(cat => `
+                                <div class="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+                                    <button onclick="window.actions.grdToggleCategory('${cat}')" class="w-full px-6 py-4 flex items-center justify-between bg-uni-600 hover:bg-uni-700 transition-colors"><span class="font-bold text-white text-lg">${cat}</span><div class="flex items-center space-x-3 text-white"><span class="text-xs font-medium bg-white/20 px-2 py-1 rounded border border-white/10">${editingData[cat].length} Items</span><i data-lucide="${expandedCategories[cat] ? 'chevron-up' : 'chevron-down'}" class="w-5 h-5"></i></div></button>
+                                    ${expandedCategories[cat] ? `<div class="p-4 border-t border-gray-100 space-y-3">${editingData[cat].map((item, idx) => `<div class="flex items-center justify-between p-3 bg-gray-50 rounded-lg"><span class="font-medium text-gray-800 flex-1">${item.name}</span><div class="flex items-center space-x-4"><div class="flex items-center space-x-2 text-sm">${!isStudent ? `<input type="number" value="${item.obtained}" onchange="window.actions.grdUpdateVal('${cat}', ${idx}, 'obtained', this.value)" class="w-12 text-center p-1 border rounded"><span class="text-gray-400">/</span><input type="number" value="${item.total}" onchange="window.actions.grdUpdateVal('${cat}', ${idx}, 'total', this.value)" class="w-12 text-center p-1 border rounded">` : `<span class="font-mono font-bold">${item.obtained}</span><span class="text-gray-400"> / ${item.total}</span>`}</div>${!isStudent ? `<button onclick="window.actions.grdDeleteItem('${cat}', ${idx})" class="text-gray-300 hover:text-red-500"><i data-lucide="trash-2" class="w-4 h-4"></i></button>` : ''}</div></div>`).join('')}${!isStudent ? `<button onclick="window.actions.grdAddItem('${cat}')" class="mt-4 w-full py-2 border-2 border-dashed border-gray-200 rounded-lg text-gray-400 text-sm font-medium hover:border-uni-300 hover:text-uni-600 flex items-center justify-center space-x-2"><i data-lucide="plus-circle" class="w-4 h-4"></i><span>Add Item</span></button>` : ''}</div>` : ''}
+                                </div>`).join('')}
+                        </div>
+                         <div class="lg:col-span-1"><div class="bg-white rounded-xl shadow-sm border border-gray-100 p-6 sticky top-6"><h3 class="text-lg font-bold text-gray-900 mb-4">Summary</h3><div class="space-y-4"><div class="flex justify-between items-center pb-2 border-b border-gray-50"><span class="text-gray-500">Total</span><span class="font-bold">${totalObt}/${totalMax}</span></div><div class="flex justify-between items-center pt-2"><span class="text-lg font-bold text-uni-700">Percentage</span><span class="text-xl font-extrabold text-uni-600">${pct}%</span></div><div class="mt-6 pt-6 border-t border-gray-100 text-center"><span class="block text-xs text-gray-400 uppercase">Grade</span><span class="block text-4xl font-extrabold text-gray-800 mt-2">${pct >= 80 ? 'A' : pct >= 70 ? 'B' : 'C'}</span></div></div></div></div>
+                    </div>
+                </div>`;
+             }
+        }
+
+        function renderAnnouncements() {
+            const isAdmin = state.currentUser.role === ROLES.ADMIN;
+            const { view, form } = state.announcementsView;
+            if (view === 'create') {
+                return `
+                <div class="max-w-2xl mx-auto">
+                    <div class="flex items-center mb-6"><button onclick="window.actions.annToggleView('list')" class="mr-4 p-2 rounded-full hover:bg-gray-100"><i data-lucide="arrow-left"></i></button><h2 class="text-2xl font-bold">New Announcement</h2></div>
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-6 space-y-6">
+                        <div><label class="block text-sm font-medium mb-2">Title</label><input type="text" value="${form.title}" oninput="window.actions.annSetForm('title', this.value)" class="w-full px-4 py-2 border rounded-lg"></div>
+                        <div><label class="block text-sm font-medium mb-2">Audience</label><select onchange="window.actions.annSetForm('audience', this.value)" class="w-full px-4 py-2 border rounded-lg"><option value="All">All</option><option value="Student">Student</option><option value="Teacher">Teacher</option></select></div>
+                        <div><label class="block text-sm font-medium mb-2">Content</label><textarea rows="4" oninput="window.actions.annSetForm('content', this.value)" class="w-full px-4 py-2 border rounded-lg">${form.content}</textarea></div>
+                        <div class="flex justify-end pt-4"><button onclick="window.actions.annPublish()" class="bg-uni-600 text-white px-6 py-2 rounded-lg font-semibold">Publish</button></div>
+                    </div>
+                </div>`;
+            }
+            const visible = state.announcements.filter(a => isAdmin || a.audience === 'All' || a.audience === state.currentUser.role);
+            return `
+            <div>
+                <div class="flex justify-between items-center mb-6"><h2 class="text-2xl font-bold flex items-center"><i data-lucide="megaphone" class="mr-3 text-uni-600"></i>Announcements</h2>${isAdmin ? `<button onclick="window.actions.annToggleView('create')" class="bg-uni-600 text-white px-4 py-2 rounded-lg font-medium flex items-center space-x-2"><i data-lucide="plus"></i><span>New Post</span></button>` : ''}</div>
+                <div class="space-y-4">${visible.map(a => `<div class="bg-white p-6 rounded-xl shadow-sm border border-gray-100 hover:shadow-md relative overflow-hidden"><div class="absolute top-0 left-0 w-1 h-full bg-uni-500"></div><div class="flex items-center space-x-2 mb-2"><span class="bg-uni-50 text-uni-700 text-xs px-2 py-1 rounded-full font-medium border border-uni-100">${a.audience}</span><span class="text-gray-400 text-xs flex items-center"><i data-lucide="clock" class="w-3 h-3 mr-1"></i>${a.date}</span></div><h3 class="text-lg font-bold text-gray-800 mb-2">${a.title}</h3><p class="text-gray-600 text-sm leading-relaxed">${a.content}</p></div>`).join('')}${visible.length === 0 ? `<div class="text-center py-12 text-gray-400 border border-dashed rounded-xl">No announcements.</div>` : ''}</div>
+            </div>`;
+        }
+
+        // --- CORE ---
+        function render() {
+            const app = document.getElementById('app');
+            
+            if (!state.isAuthenticated) {
+                app.innerHTML = renderLogin();
+            } else {
+                let content = '';
+                const tab = state.activeTab;
+                if (tab === 'dashboard') content = renderDashboard();
+                else if (['view-attendance', 'mark-attendance'].includes(tab)) content = renderAttendance();
+                else if (['view-marks', 'upload-marks'].includes(tab)) content = renderGrades();
+                else if (['view-announcements', 'manage-announcements'].includes(tab)) content = renderAnnouncements();
+                else if (['manage-users', 'assign-teachers'].includes(tab)) content = renderAdminModules();
+                else content = `<div class="flex items-center justify-center h-full text-gray-400">Module '${tab}' under construction.</div>`;
+                app.innerHTML = `<div class="flex h-screen bg-gray-50 font-sans text-gray-900 overflow-hidden">${renderSidebar()}<div class="flex-1 flex flex-col h-full overflow-hidden">${renderMobileHeader()}<header class="hidden md:flex sticky top-0 bg-white/80 backdrop-blur-md border-b border-gray-200 px-8 py-4 justify-center items-center z-10"><span class="text-lg font-semibold text-gray-800 opacity-50 select-none">Fast.Directory</span></header><main class="flex-1 overflow-y-auto p-4 md:p-8 pb-24 scroll-smooth"><div class="max-w-7xl mx-auto">${content}</div></main></div></div>`;
+            }
+            if(window.lucide) window.lucide.createIcons();
+        }
+
+        document.addEventListener('DOMContentLoaded', () => { initData(); render(); });
+    </script>
+<script type="module" src="/index.tsx"></script>
+</body>
+</html>

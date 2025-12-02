@@ -1,0 +1,5 @@
+{
+  "name": "UniPortal Login",
+  "description": "A modern, secure, and responsive university login portal with role-based access and captcha verification.",
+  "requestFramePermissions": []
+}
