@@ -32,7 +32,6 @@
       .animate-pulse-slow { animation: pulseSlow 3s infinite; }
       @keyframes pulseSlow { 0%, 100% { opacity: 1; } 50% { opacity: 0.95; } }
     </style>
-<link rel="stylesheet" href="/index.css">
 </head>
 <body class="bg-gray-50 text-gray-900 h-screen overflow-hidden">
     <div id="app" class="h-full w-full"></div>
@@ -414,7 +413,6 @@
                 <div class="mb-8"><h1 class="text-3xl font-bold text-gray-900">Good Morning, ${state.currentUser.name}!</h1></div>
                 <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
                     ${statsCards}
-                    ${isStudent ? `<div class="bg-white rounded-2xl p-6 border border-gray-100 shadow-sm hover:shadow-md"><div class="flex items-center space-x-3 mb-2"><i data-lucide="calendar-check" class="text-orange-500 w-6 h-6"></i><h3 class="text-lg font-bold text-gray-800">Next Class</h3></div><p class="text-gray-500 text-sm mb-3">Today, 10:30 AM</p><div class="bg-orange-50 rounded-lg p-3 border border-orange-100"><p class="font-semibold text-orange-800 text-sm">Software Engineering</p><p class="text-orange-600 text-xs">Room CS-102</p></div></div>` : ''}
                 </div>
             </div>`;
         }
@@ -626,6 +624,5 @@
 
         document.addEventListener('DOMContentLoaded', () => { initData(); render(); });
     </script>
-<script type="module" src="/index.tsx"></script>
 </body>
 </html>
