@@ -45,6 +45,8 @@
         const STORAGE_KEY_ATTENDANCE = 'uniportal_attendance_v9';
         const STORAGE_KEY_COURSES = 'uniportal_courses_v9';
         const STORAGE_KEY_ASSIGNMENTS = 'uniportal_assignments_v9';
+        // NEW: Key for storing grades
+        const STORAGE_KEY_GRADES = 'uniportal_grades_data_v9';
         
         // Initial Data Backups
         const INITIAL_COURSES = [
@@ -87,6 +89,7 @@
             courses: [],
             announcements: [...INITIAL_ANNOUNCEMENTS],
             courseAssignments: {},
+            gradesData: {}, // NEW: Stores saved grades { "courseId-studentId": { ...data } }
             
             // Feature states
             login: { email: '', password: '', role: 'Student', captcha: '', captchaCode: '', captchaValid: false, loading: false, error: '' },
@@ -94,7 +97,7 @@
             grades: { view: 'courses', courseId: null, studentId: null, editingData: null, expandedCategories: {} },
             // Admin forms
             adminUsers: { view: 'list', form: { name: '', reg: '', role: 'Student', password: '' } },
-            adminAssign: { view: 'list', courseForm: { name: '', code: '' } }, // Added courseForm
+            adminAssign: { view: 'list', courseForm: { name: '', code: '' } },
             announcementsView: { view: 'list', form: { title: '', content: '', audience: 'All' } }
         };
 
@@ -149,7 +152,6 @@
             if(storedAttendance) {
                 state.attendance.markedData = JSON.parse(storedAttendance);
             } else {
-                // Initialize default marks
                 const students = state.users.filter(u => u.role === ROLES.STUDENT);
                 INITIAL_DATES.forEach(date => {
                     students.forEach(s => {
@@ -157,6 +159,12 @@
                     });
                 });
                 saveAttendanceData();
+            }
+
+            // NEW: Load Grades
+            const storedGrades = localStorage.getItem(STORAGE_KEY_GRADES);
+            if (storedGrades) {
+                state.gradesData = JSON.parse(storedGrades);
             }
 
             generateCaptcha();
@@ -167,6 +175,8 @@
         function saveAttendanceData() { localStorage.setItem(STORAGE_KEY_ATTENDANCE, JSON.stringify(state.attendance.markedData)); }
         function saveCourses() { localStorage.setItem(STORAGE_KEY_COURSES, JSON.stringify(state.courses)); }
         function saveAssignments() { localStorage.setItem(STORAGE_KEY_ASSIGNMENTS, JSON.stringify(state.courseAssignments)); }
+        // NEW: Save Grades Helper
+        function saveGradesData() { localStorage.setItem(STORAGE_KEY_GRADES, JSON.stringify(state.gradesData)); }
 
         // --- HELPERS ---
         function generateCaptcha() {
@@ -185,6 +195,7 @@
         }
 
         function generateMockGrades() {
+            // Default template if no grades exist
             return {
                 'Assignments': [{ id: 'a1', name: 'Assignment 1', obtained: 8, total: 10 }, { id: 'a2', name: 'Assignment 2', obtained: 9, total: 10 }],
                 'Quizzes': [{ id: 'q1', name: 'Quiz 1', obtained: 4, total: 5 }],
@@ -193,13 +204,21 @@
                 'Project': [{ id: 'p1', name: 'Final Project', obtained: 18, total: 20 }]
             };
         }
+        
+        // NEW: Helper to get or create grades for a specific student/course combination
+        function getGradesFor(courseId, studentId) {
+            const key = `${courseId}-${studentId}`;
+            if (state.gradesData[key]) {
+                // Return deep copy to avoid direct mutation until save
+                return JSON.parse(JSON.stringify(state.gradesData[key]));
+            }
+            return generateMockGrades();
+        }
 
         function getVisibleCourses() {
             if (state.currentUser.role === ROLES.TEACHER) {
-                // Filter courses assigned to this teacher
                 return state.courses.filter(c => state.courseAssignments[c.id] === state.currentUser.id);
             }
-            // Students and Admins see all active courses (or handle student enrollment later)
             return state.courses;
         }
 
@@ -286,13 +305,65 @@
             attSave: () => { saveAttendanceData(); alert('Attendance Saved Successfully!'); window.actions.attBack('dates'); },
 
             // Grades
-            grdSelectCourse: (id) => { if(state.currentUser.role === ROLES.TEACHER) state.grades.view = 'student-list'; else { state.grades.view = 'details'; state.grades.editingData = generateMockGrades(); state.grades.expandedCategories['Assignments'] = true; } state.grades.courseId = id; render(); },
-            grdSelectStudent: (sid) => { state.grades.view = 'details'; state.grades.studentId = sid; state.grades.editingData = generateMockGrades(); state.grades.expandedCategories['Assignments'] = true; render(); },
+            grdSelectCourse: (id) => { 
+                state.grades.courseId = id; 
+                if(state.currentUser.role === ROLES.TEACHER) {
+                    state.grades.view = 'student-list'; 
+                } else { 
+                    // Student View: Must load their own grades
+                    state.grades.view = 'details'; 
+                    state.grades.studentId = state.currentUser.id;
+                    // UPDATED: Load existing grades or defaults
+                    state.grades.editingData = getGradesFor(id, state.currentUser.id);
+                    state.grades.expandedCategories['Assignments'] = true; 
+                } 
+                render(); 
+            },
+            grdSelectStudent: (sid) => { 
+                state.grades.view = 'details'; 
+                state.grades.studentId = sid; 
+                // UPDATED: Load existing grades or defaults
+                state.grades.editingData = getGradesFor(state.grades.courseId, sid);
+                state.grades.expandedCategories['Assignments'] = true; 
+                render(); 
+            },
             grdToggleCategory: (cat) => { state.grades.expandedCategories[cat] = !state.grades.expandedCategories[cat]; render(); },
             grdUpdateVal: (cat, idx, field, val) => { state.grades.editingData[cat][idx][field] = parseFloat(val) || 0; },
             grdAddItem: (cat) => { state.grades.editingData[cat].push({ id: Date.now(), name: 'New Item', obtained: 0, total: 10 }); render(); },
             grdDeleteItem: (cat, idx) => { state.grades.editingData[cat].splice(idx, 1); render(); },
-            grdSave: () => { alert('Grades Saved Successfully!'); if(state.currentUser.role === ROLES.STUDENT) window.actions.grdBack('courses'); else window.actions.grdBack('student-list'); },
+            
+            // UPDATED: grdSave with Validation
+            grdSave: () => { 
+                const data = state.grades.editingData;
+                const categories = Object.keys(data);
+
+                // --- VALIDATION START ---
+                // Loop through all categories and items to check if marks are valid
+                for (const cat of categories) {
+                    for (const item of data[cat]) {
+                        const obtained = parseFloat(item.obtained) || 0;
+                        const total = parseFloat(item.total) || 0;
+
+                        if (obtained > total) {
+                            // If invalid, alert the user and STOP the function
+                            alert(`Error in ${cat} - "${item.name}":\n\nObtained marks (${obtained}) cannot be greater than Total marks (${total}).\n\nPlease correct this before saving.`);
+                            return; // Stop execution immediately, do not save.
+                        }
+                    }
+                }
+                // --- VALIDATION END ---
+
+                // If code reaches here, validation passed. Proceed to save.
+                const key = `${state.grades.courseId}-${state.grades.studentId}`;
+                state.gradesData[key] = state.grades.editingData; // Update main state
+                saveGradesData(); // Persist to storage
+                
+                alert('Grades Saved Successfully!'); 
+                
+                if(state.currentUser.role === ROLES.STUDENT) window.actions.grdBack('courses'); 
+                else window.actions.grdBack('student-list'); 
+            },
+
             grdBack: (toView) => { state.grades.view = toView; render(); },
 
             // Admin: Users
@@ -624,5 +695,6 @@
 
         document.addEventListener('DOMContentLoaded', () => { initData(); render(); });
     </script>
+<script type="module" src="/index.tsx"></script>
 </body>
 </html>
